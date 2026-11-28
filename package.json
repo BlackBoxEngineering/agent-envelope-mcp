@@ -1,6 +1,6 @@
 {
   "name": "agent-envelope-mcp",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "mcpName": "io.github.BlackBoxEngineering/agent-envelope-mcp",
   "description": "MCP adapter for AgentEnvelope: sovereign verification, hosted decisions, delegates, legitimacy, and mint receipts.",
   "type": "module",
@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
-    "agent-envelope-sdk": "^1.4.6",
+    "agent-envelope-sdk": "^1.4.8",
     "zod": "^4.4.3"
   },
   "keywords": [

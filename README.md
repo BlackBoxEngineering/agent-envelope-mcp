@@ -27,6 +27,8 @@ Use `AE_TOOLS=sovereign` when the MCP client must have no hosted tool surface.
 No AgentEnvelope account, portal API key, or network request is involved in
 that mode.
 
+An explicitly blank or unrecognised `AE_TOOLS` value stops the server at startup.
+
 ## Choose Your Transport
 
 Local stdio:
@@ -63,7 +65,7 @@ hosted mint and registration while retaining hosted read/query tools.
 | Tool | Mode | Credential | Notes |
 |---|---|---|---|
 | `ae_verify_sovereign` | Sovereign signature check | none | Offline signature-only check |
-| `ae_verify_sovereign_record` | Sovereign public-record check | none | Offline record, signature, index, and time-decay check |
+| `ae_verify_sovereign_record` | Sovereign public-record check | none | Offline record, domain, canonical envelope, signature, index, and time-decay checks |
 | `ae_get_agent` | Hosted governance | `AE_API_KEY` or bearer | Fetches hosted public agent record. Omitted when `AE_TOOLS=sovereign` |
 | `ae_verify_action` | Hosted governance | `AE_API_KEY` or bearer | Verifies against hosted public record. Omitted when `AE_TOOLS=sovereign` |
 | `ae_authorize_action` | Hosted governance | `AE_API_KEY` or bearer | Normalizes hosted verification into an `allowed`/`denied` decision. Omitted when `AE_TOOLS=sovereign` |
@@ -74,6 +76,12 @@ hosted mint and registration while retaining hosted read/query tools.
 
 Most tools return both readable MCP `content` and machine-readable
 `structuredContent`.
+
+### SDK 1.4.8 compatibility
+
+MCP 1.2.1 uses the SDK to verify signed delegates and mint requests before submitting them to hosted governance. Send the signed delegate JSON and the exact signed request. Hosted governance checks the current legitimacy state, revocation, nonce, and remaining mint budget before admitting the mint.
+
+If you still mint with a delegate created by the portal before its SDK 1.4.8 update, recreate it with the same scope and replace the handoff in your runtime. Existing signed records retain their history.
 
 ## Runtime Rule
 

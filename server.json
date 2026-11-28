@@ -6,26 +6,26 @@
     "url": "https://github.com/BlackBoxEngineering/agent-envelope-mcp",
     "source": "github"
   },
-  "version": "1.2.0",
+  "version": "1.2.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "agent-envelope-mcp",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "AE_API_KEY",
-          "description": "Portal-issued API key. Required only for hosted-governance tools (ae_get_agent, ae_verify_action, ae_authorize_action, ae_get_delegate, ae_check_legitimacy, ae_mint). Sovereign signature and record verification need no key.",
+          "description": "Portal-issued API key. Required only for hosted-governance tools (ae_get_agent, ae_verify_action, ae_authorize_action, ae_get_delegate, ae_check_legitimacy, ae_mint, ae_register_delegated_action). Sovereign signature and record verification need no key.",
           "isRequired": false,
           "isSecret": true,
           "format": "string"
         },
         {
           "name": "AE_TOOLS",
-          "description": "Optional tool exposure mode. Set to readonly to omit ae_mint and expose only verification/query tools.",
+          "description": "Optional tool exposure mode. Use sovereign for offline verification, readonly for verification and hosted queries, or all for hosted mint and registration as well.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"

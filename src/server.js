@@ -15,15 +15,24 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { AgentEnvelopeClient } from 'agent-envelope-sdk/client';
-import { verifyAction as verifyActionSovereign, verifyRecord as verifyRecordSovereign } from 'agent-envelope-sdk';
+import {
+  isAuthorityLegitimate,
+  verifyAction as verifyActionSovereign,
+  verifyMintDelegate,
+  verifyMintRequest,
+  verifyRecord as verifyRecordSovereign,
+} from 'agent-envelope-sdk';
 
 const HOSTED_BASE_URL = process.env.AE_API_BASE_URL?.trim() || 'https://jemdjwteae.execute-api.us-east-1.amazonaws.com/v1';
-const SERVER_VERSION = '1.2.0';
+const SERVER_VERSION = '1.2.1';
 const NEEDS_KEY =
   'AE_API_KEY is not set. This is a hosted-governance tool; set the portal-issued API key to use it. Sovereign signature and record verification need no key.';
-const TOOLS_MODE = process.env.AE_TOOLS?.trim().toLowerCase() || 'all';
+const TOOLS_MODE = process.env.AE_TOOLS?.trim().toLowerCase() ?? 'all';
+if (!['sovereign', 'readonly', 'read-only', 'all'].includes(TOOLS_MODE)) {
+  throw new Error('Invalid AE_TOOLS setting. Use sovereign, readonly, or all.');
+}
 const SOVEREIGN_ONLY = TOOLS_MODE === 'sovereign';
-const MINT_ENABLED = !SOVEREIGN_ONLY && TOOLS_MODE !== 'readonly' && TOOLS_MODE !== 'read-only';
+const MINT_ENABLED = TOOLS_MODE === 'all';
 const MAX_HOSTED_CLIENTS = 100;
 const HTTP_SESSION_IDLE_MS = Number.parseInt(process.env.AE_MCP_SESSION_IDLE_MS || '', 10) || 30 * 60 * 1000;
 const HTTP_SESSION_SWEEP_MS = Math.min(60 * 1000, Math.max(5 * 1000, Math.floor(HTTP_SESSION_IDLE_MS / 2)));
@@ -32,9 +41,9 @@ const encoder = new TextEncoder();
 const MAX_SIGNED_MESSAGE_BYTES = 64 * 1024;
 const MAX_RECORD_BYTES = 256 * 1024;
 const MAX_MINT_OBJECT_BYTES = 256 * 1024;
-const AGENT_ID = /^[a-zA-Z0-9_:-]{1,128}$/;
+const AGENT_ID = /^[a-zA-Z0-9_:-][a-zA-Z0-9._:-]{0,127}$/;
 const ADDRESS = /^0x[a-fA-F0-9]{40}$/;
-const HASH = /^0x[a-fA-F0-9]{64}$/;
+const HASH = /^0x[a-f0-9]{64}$/;
 const SIGNATURE = /^0x[a-fA-F0-9]{130}$/;
 const DELEGATE_ID = /^ae-delegate-[a-zA-Z0-9_-]{8,128}$/;
 const LEGITIMACY_ID = /^ae-legit-[a-zA-Z0-9_-]{8,128}$/;
@@ -103,8 +112,8 @@ function jsonWithin(maxBytes, label) {
 
 function summaryText(value) {
   if (isPlainObject(value)) {
-    if ('allowed' in value) return value.allowed ? 'AgentEnvelope allowed the action.' : 'AgentEnvelope denied the action.';
-    if ('valid' in value) return value.valid ? 'AgentEnvelope verification passed.' : 'AgentEnvelope verification failed.';
+    if ('allowed' in value) return value.allowed === true ? 'AgentEnvelope allowed the action.' : 'AgentEnvelope denied the action.';
+    if ('valid' in value) return value.valid === true ? 'AgentEnvelope verification passed.' : 'AgentEnvelope verification failed.';
     if ('delegateId' in value) return `AgentEnvelope delegate result: ${value.delegateId}`;
     if ('legitimacyId' in value) return `AgentEnvelope legitimacy result: ${value.legitimacyId}`;
   }
@@ -124,6 +133,26 @@ function fail(message, details) {
     ...(details && isPlainObject(details) ? { structuredContent: details } : {}),
     isError: true,
   };
+}
+
+function mintRequestFailure(reason, delegate, request) {
+  const requiredRef = delegate.legitimacyRef;
+  if (requiredRef?.required === true && (reason === 'legitimacyId is invalid' || reason === 'legitimacyId mismatch')) {
+    const supplied = request.legitimacyId;
+    const missing = typeof supplied !== 'string' || !supplied.trim();
+    const message = missing ? 'legitimacyId required by delegate policy' : 'legitimacy scope mismatch';
+    return fail(message, {
+      error: message,
+      code: missing ? 'LEGITIMACY_REF_REQUIRED' : 'LEGITIMACY_SCOPE_MISMATCH',
+      message,
+      legitimacy: {
+        requiredLegitimacyId: requiredRef.legitimacyId,
+        ...(missing ? {} : { suppliedLegitimacyId: supplied }),
+      },
+    });
+  }
+  const message = `request invalid: ${reason}`;
+  return fail(message, { error: message });
 }
 
 function hostedResult(value, fallback) {
@@ -183,19 +212,22 @@ async function readJsonBody(req) {
 }
 
 export function decisionFromReport(report, input) {
-  const reportValid = Boolean(report?.valid);
-  const hasOperation = typeof report?.envelope?.operation === 'string';
-  const hasResources = Array.isArray(report?.envelope?.resources);
-  const operationMatches = !input.operation || (hasOperation && report.envelope.operation === input.operation);
-  const resourceMatches = !input.resource || (hasResources && resourceAllowed(report.envelope.resources, input.resource));
-  const valid = reportValid && operationMatches && resourceMatches;
-  const reason = valid
-    ? 'verified'
-    : !reportValid
-      ? (report?.reason || report?.legitimacyReason || 'verification_failed')
-      : !operationMatches
-        ? (hasOperation ? 'operation_mismatch' : 'operation_missing')
-        : (hasResources ? 'resource_mismatch' : 'resources_missing');
+  let denialReason;
+  if (report?.valid !== true) {
+    denialReason = report?.reason || report?.legitimacyReason || 'verification_failed';
+  } else if (report.agentId !== input.agentId || report.actionIndex !== input.actionIndex) {
+    denialReason = 'action_reference_mismatch';
+  } else if (input.expectedActionEnvelopeHash !== undefined && report.actionEnvelopeHash !== input.expectedActionEnvelopeHash) {
+    denialReason = 'action_envelope_hash_mismatch';
+  } else if (input.operation !== undefined && report.envelope?.operation !== input.operation) {
+    denialReason = typeof report.envelope?.operation === 'string' ? 'operation_mismatch' : 'operation_missing';
+  } else if (input.resource !== undefined && !Array.isArray(report.envelope?.resources)) {
+    denialReason = 'resources_missing';
+  } else if (input.resource !== undefined && !resourceAllowed(report.envelope.resources, input.resource)) {
+    denialReason = 'resource_mismatch';
+  }
+  const valid = denialReason === undefined;
+  const reason = denialReason ?? 'verified';
   return {
     type: 'agentenvelope.authorizationDecision',
     version: 1,
@@ -222,15 +254,30 @@ function resourceAllowed(allowedResources, resource) {
 }
 
 const signedMessageSchema = jsonWithin(MAX_SIGNED_MESSAGE_BYTES, 'signed message');
-const mintObjectSchema = jsonWithin(MAX_MINT_OBJECT_BYTES, 'mint object');
-const agentIdSchema = z.string().regex(AGENT_ID, 'agentId must be 1-128 characters: letters, numbers, underscore, colon, or hyphen');
+const mintObjectSchema = jsonWithin(MAX_MINT_OBJECT_BYTES, 'mint object').refine(isPlainObject, 'expected a signed JSON object');
+const agentIdSchema = z.string().regex(AGENT_ID, 'agentId must be 1-128 letters, numbers, underscores, colons, hyphens, or non-leading dots');
 const addressSchema = z.string().regex(ADDRESS, 'address must be a 0x-prefixed 20-byte hex address');
-const hashSchema = z.string().regex(HASH, 'hash must be a 0x-prefixed 32-byte hex value');
+const hashSchema = z.string().regex(HASH, 'hash must be a 0x-prefixed lowercase 32-byte hex value');
 const signatureSchema = z.string().regex(SIGNATURE, 'signature must be a 0x-prefixed 65-byte recoverable signature');
 const delegateIdSchema = z.string().regex(DELEGATE_ID, 'delegateId must be an ae-delegate id');
 const legitimacyIdSchema = z.string().regex(LEGITIMACY_ID, 'legitimacyId must be an ae-legit id');
 const operationSchema = z.string().regex(SAFE_TEXT_ID, 'operation contains unsupported characters');
 const resourceSchema = z.string().regex(SAFE_TEXT_ID, 'resource contains unsupported characters');
+
+const hostedDomainSchema = z.object({
+  domainInfo: z.object({
+    type: z.literal('agentenvelope.domainInfo'),
+    version: z.literal(1),
+    namespace: z.string().min(1).max(128),
+    domainId: z.string().min(1).max(128),
+    kind: z.string().min(1).max(128),
+  }).passthrough(),
+  canonicalDomainInfo: z.string().min(1).max(4096),
+  domainHash: hashSchema,
+  domainAddress: addressSchema,
+  domainFingerprint: z.string().min(1).max(128),
+  createdAt: z.string().min(1).max(64),
+}).passthrough();
 
 const publicActionRecordSchema = z.object({
   type: z.literal('agentenvelope.publicActionRecord'),
@@ -239,28 +286,26 @@ const publicActionRecordSchema = z.object({
   agentId: agentIdSchema,
   agentAddress: addressSchema,
   status: z.string().min(1).max(32),
-  domain: z.object({
-    domainInfo: z.object({
-      type: z.literal('agentenvelope.domainInfo'),
-      version: z.literal(1),
-      namespace: z.string().min(1).max(128),
-      domainId: z.string().min(1).max(128),
-      kind: z.string().min(1).max(128),
-    }).passthrough(),
-    canonicalDomainInfo: z.string().min(1).max(4096),
-    domainHash: hashSchema,
-    domainAddress: addressSchema,
-    domainFingerprint: z.string().min(1).max(128),
-    createdAt: z.string().min(1).max(64),
-  }).passthrough(),
+  domain: hostedDomainSchema,
   actionEnvelope: z.object({
     actionIndex: z.number().int().nonnegative(),
   }).passthrough(),
+  canonicalActionEnvelope: z.string().min(1),
   actionEnvelopeHash: hashSchema,
   expiry: z.string().nullable().optional(),
-}).passthrough().refine((value) => jsonByteLength(value) <= MAX_RECORD_BYTES, {
-  message: `public action record exceeds ${MAX_RECORD_BYTES} JSON bytes`,
-});
+}).passthrough();
+
+const recordSizeLimit = record => jsonByteLength(record) <= MAX_RECORD_BYTES;
+const recordSizeError = { message: `public action record exceeds ${MAX_RECORD_BYTES} JSON bytes` };
+const hostedRecordSchema = publicActionRecordSchema.refine(recordSizeLimit, recordSizeError);
+const sovereignRecordSchema = publicActionRecordSchema.extend({
+  domain: z.union([hostedDomainSchema, z.object({
+    domainId: z.string().min(1),
+    domainHash: hashSchema,
+    domainInfo: z.never().optional(),
+    canonicalDomainInfo: z.never().optional(),
+  }).passthrough()]),
+}).refine(recordSizeLimit, recordSizeError);
 
 const readOnlyLocal = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const readOnlyHosted = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
@@ -296,10 +341,10 @@ export function createServer() {
     {
       title: 'Verify public action record (sovereign, offline)',
       description:
-        'Verify a signed action against a public action record. Checks record status, action index, signature/address match, optional expected envelope hash, and time decay. No API key or network call.',
+        'Verify a signed action against a public action record. Checks record status, domain and envelope integrity, action index, signature/address match, optional expected envelope hash, and time decay. No API key or network call.',
       annotations: readOnlyLocal,
       inputSchema: {
-        record: publicActionRecordSchema.describe('The public action record received from AgentEnvelope or another trusted store'),
+        record: sovereignRecordSchema.describe('The public action record received from AgentEnvelope or another trusted store'),
         actionIndex: z.number().int().nonnegative().describe('The action index being invoked'),
         payload: signedMessageSchema.describe('The exact signed action payload'),
         signature: signatureSchema.describe('0x-prefixed 65-byte signature'),
@@ -440,9 +485,8 @@ export function createServer() {
       try {
         const result = await client.getLegitimacyState(legitimacyId);
         const state = result?.legitimacy ?? result?.state ?? result;
-        const expiresAt = state?.expiresAt;
-        const expired = Boolean(expiresAt && Date.parse(expiresAt) <= Date.now());
-        const allowed = state?.status === 'legitimate' && !expired;
+        const check = isAuthorityLegitimate(state);
+        const allowed = check.valid && state.legitimacyId === legitimacyId;
         return ok({
           type: 'agentenvelope.legitimacyDecision',
           version: 1,
@@ -450,7 +494,7 @@ export function createServer() {
           allowed,
           decision: allowed ? 'allowed' : 'denied',
           status: state?.status ?? 'unknown',
-          ...(expired ? { reason: 'legitimacy policy expired' } : {}),
+          ...(!allowed ? { reason: check.reason ?? 'legitimacyId mismatch' } : {}),
           checkedAt: new Date().toISOString(),
           state,
         });
@@ -477,6 +521,10 @@ export function createServer() {
         const client = governanceClient(extra);
         if (!client) return fail(NEEDS_KEY);
         try {
+          const permit = verifyMintDelegate(delegate, delegate.issuerAddress);
+          if (!permit.valid) return fail(`delegate invalid: ${permit.reason}`);
+          const mint = verifyMintRequest(request, delegate);
+          if (!mint.valid) return mintRequestFailure(mint.reason, delegate, request);
           return hostedResult(await client.mint({ delegate, request }), 'mint failed');
         } catch (err) {
           return fail(err instanceof Error ? err.message : 'mint failed', errorBody(err));
@@ -492,13 +540,14 @@ export function createServer() {
           'Publish a verifier-safe public action record after a successful hosted mint. The hosted service confirms the delegate, signed request, mint nonce, record metadata, plan limits, and legitimacy before registration.',
         annotations: governedHosted,
         inputSchema: {
-          record: publicActionRecordSchema.describe('The public action record derived from the minted capability'),
+          record: hostedRecordSchema.describe('The public action record derived from the minted capability'),
           request: mintObjectSchema.describe('The same signed MintRequest accepted by ae_mint'),
           delegateId: delegateIdSchema.describe('The hosted delegate used for the mint'),
         },
       },
       async ({ record, request, delegateId }, extra) => {
         try {
+          if (request.delegateId !== delegateId) return fail('request delegateId mismatch');
           return hostedResult(await hostedJson('/sovereign/agents/register-delegated', {
             method: 'POST',
             body: JSON.stringify({ record, request, delegateId }),
