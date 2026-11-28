@@ -116,6 +116,7 @@ Sovereign-only, with no portal or API key:
       "command": "npx",
       "args": ["-y", "agent-envelope-mcp"],
       "env": {
+        // Both verification tools run locally. No portal, API key or URL is needed.
         "AE_TOOLS": "sovereign"
       }
     }
@@ -132,6 +133,7 @@ Optional hosted governance:
       "command": "npx",
       "args": ["-y", "agent-envelope-mcp"],
       "env": {
+        // Hosted tools use the production API by default. Leave AE_API_BASE_URL unset.
         "AE_API_KEY": "your-portal-issued-api-key"
       }
     }
@@ -284,10 +286,14 @@ await startHttp({ port: 8787, host: "127.0.0.1", path: "/mcp" });
 
 ## Environment
 
+The MCP server reads its process environment. Set variables in your MCP client's
+`env` block or load them through your launcher. See [.env.example](.env.example)
+for an offline configuration and the optional hosted settings.
+
 | Variable | Required for | Purpose |
 |---|---|---|
 | `AE_API_KEY` | Hosted tools | Portal-issued API key for hosted governance |
-| `AE_API_BASE_URL` | Hosted tools | Optional override for the AgentEnvelope hosted API |
+| `AE_API_BASE_URL` | Optional | Overrides the endpoint for `ae_get_delegate` and `ae_register_delegated_action` only. All other hosted tools use the SDK's production API. Sovereign verification runs offline. |
 | `AE_TOOLS` | Tool exposure | `sovereign` exposes only offline tools; `readonly` adds hosted read/query tools; `all` or unset also enables hosted mint and registration |
 | `AE_MCP_SESSION_IDLE_MS` | HTTP mode | Optional idle timeout for Streamable HTTP sessions; defaults to 30 minutes |
 | `PORT` | HTTP mode | Default HTTP port when `--port` is omitted |

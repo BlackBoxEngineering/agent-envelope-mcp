@@ -14,6 +14,7 @@
     "bin",
     "src",
     "tests",
+    ".env.example",
     "server.json",
     "README.md",
     "LICENSE",
