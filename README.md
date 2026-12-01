@@ -77,9 +77,9 @@ hosted mint and registration while retaining hosted read/query tools.
 Most tools return both readable MCP `content` and machine-readable
 `structuredContent`.
 
-### SDK 1.4.8 compatibility
+### SDK 1.4.9 compatibility
 
-MCP 1.2.1 uses the SDK to verify signed delegates and mint requests before submitting them to hosted governance. Send the signed delegate JSON and the exact signed request. Hosted governance checks the current legitimacy state, revocation, nonce, and remaining mint budget before admitting the mint.
+MCP 1.2.2 uses SDK 1.4.9 to verify the signed delegate, including its scope, and the signed mint request before submitting them to hosted governance. Send the signed delegate JSON and the exact signed request. Hosted governance checks the current legitimacy state, revocation, nonce, and remaining mint budget before admitting the mint.
 
 If you still mint with a delegate created by the portal before its SDK 1.4.8 update, recreate it with the same scope and replace the handoff in your runtime. Existing signed records retain their history.
 

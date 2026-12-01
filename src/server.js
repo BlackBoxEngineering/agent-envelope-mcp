@@ -24,7 +24,7 @@ import {
 } from 'agent-envelope-sdk';
 
 const HOSTED_BASE_URL = process.env.AE_API_BASE_URL?.trim() || 'https://jemdjwteae.execute-api.us-east-1.amazonaws.com/v1';
-const SERVER_VERSION = '1.2.1';
+const SERVER_VERSION = '1.2.2';
 const NEEDS_KEY =
   'AE_API_KEY is not set. This is a hosted-governance tool; set the portal-issued API key to use it. Sovereign signature and record verification need no key.';
 const TOOLS_MODE = process.env.AE_TOOLS?.trim().toLowerCase() ?? 'all';
